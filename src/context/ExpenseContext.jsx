@@ -118,6 +118,10 @@ export const ExpenseProvider = ({ children }) => {
   const [isAuthLoading, setIsAuthLoading] = useState(true);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
 
+  const readStoredJson = (key, fallback) => {
+    try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; }
+  };
+
   // App Data State
   const [transactions, setTransactions] = useState(() => {
     const saved = localStorage.getItem('paisapilot_transactions');
@@ -128,6 +132,10 @@ export const ExpenseProvider = ({ children }) => {
     const saved = localStorage.getItem('paisapilot_categories');
     return saved ? JSON.parse(saved) : DEFAULT_CATEGORIES;
   });
+
+  const [deletedCategories, setDeletedCategories] = useState(() =>
+    readStoredJson('paisapilot_deleted_categories', [])
+  );
 
   const [selectedMonth, setSelectedMonth] = useState(currentMonthStr);
   const [budgetByMonth, setBudgetByMonth] = useState(() => {
@@ -153,9 +161,6 @@ export const ExpenseProvider = ({ children }) => {
     }
   });
 
-  const readStoredJson = (key, fallback) => {
-    try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; }
-  };
   const [receivables, setReceivables] = useState(() => readStoredJson('paisapilot_receivables', []));
   const [savingsJars, setSavingsJars] = useState(() => readStoredJson('paisapilot_savings_jars', []));
   const [impulseItems, setImpulseItems] = useState(() => readStoredJson('paisapilot_impulse_items', []));
@@ -204,6 +209,10 @@ export const ExpenseProvider = ({ children }) => {
   useEffect(() => {
     localStorage.setItem('paisapilot_categories', JSON.stringify(categories));
   }, [categories]);
+
+  useEffect(() => {
+    localStorage.setItem('paisapilot_deleted_categories', JSON.stringify(deletedCategories));
+  }, [deletedCategories]);
 
   useEffect(() => {
     localStorage.setItem('paisapilot_starting_balances', JSON.stringify(startingBalances));
@@ -313,6 +322,7 @@ export const ExpenseProvider = ({ children }) => {
         tx._pendingCloudSync && (!tx._pendingOwnerId || tx._pendingOwnerId === activeUser.id)
       ));
       setCategories(DEFAULT_CATEGORIES);
+    setDeletedCategories([]);
       setTrips([]);
       setRecurringRules((prev) => prev.filter((rule) =>
         rule._pendingCloudSync && (!rule._pendingOwnerId || rule._pendingOwnerId === activeUser.id)
@@ -367,9 +377,12 @@ export const ExpenseProvider = ({ children }) => {
       // 2. Categories
       const { data: catData, error: catError } = await supabase.from('categories').select('*');
       if (!catError && catData && catData.length > 0) {
+        const deletedSet = new Set(deletedCategories.map((name) => name.toLowerCase()));
         setCategories((prev) => {
           const names = new Set(prev.map((c) => c.name.toLowerCase()));
-          const newFromCloud = catData.filter((c) => !names.has(c.name.toLowerCase()));
+          const newFromCloud = catData.filter(
+            (c) => !names.has(c.name.toLowerCase()) && !deletedSet.has(c.name.toLowerCase())
+          );
           return [...prev, ...newFromCloud];
         });
       }
@@ -617,6 +630,7 @@ export const ExpenseProvider = ({ children }) => {
     // Reset to local sample data
     setTransactions(INITIAL_TRANSACTIONS);
     setCategories(DEFAULT_CATEGORIES);
+    setDeletedCategories([]);
     setTrips(INITIAL_TRIPS);
     setRecurringRules([]);
     setReceivables([]);
@@ -1016,6 +1030,9 @@ export const ExpenseProvider = ({ children }) => {
       if (exists) return prev;
       return [...prev, category];
     });
+    setDeletedCategories((prev) =>
+      prev.filter((name) => name.toLowerCase() !== category.name.toLowerCase())
+    );
 
     const supabase = getSupabase();
     if (supabase && supabaseConnected && user?.id) {
@@ -1032,6 +1049,36 @@ export const ExpenseProvider = ({ children }) => {
         await supabase.from('categories').insert([payload]);
       } catch (err) {
         console.error('Failed to sync category to Supabase:', err);
+      }
+    }
+  };
+
+  // Delete Category
+  const deleteCategory = async (categoryOrId) => {
+    const target = typeof categoryOrId === 'string'
+      ? categories.find((c) => c.id === categoryOrId || c.name.toLowerCase() === categoryOrId.toLowerCase())
+      : categoryOrId;
+
+    if (!target) return;
+
+    const targetNameLower = target.name.toLowerCase();
+    setCategories((prev) =>
+      prev.filter((c) => c.id !== target.id && c.name.toLowerCase() !== targetNameLower)
+    );
+    setDeletedCategories((prev) =>
+      prev.some((name) => name.toLowerCase() === targetNameLower) ? prev : [...prev, target.name]
+    );
+
+    const supabase = getSupabase();
+    if (supabase && supabaseConnected && user?.id) {
+      try {
+        if (isUUID(target.id)) {
+          await supabase.from('categories').delete().eq('id', target.id);
+        } else {
+          await supabase.from('categories').delete().eq('user_id', user.id).eq('name', target.name);
+        }
+      } catch (err) {
+        console.error('Failed to delete category from Supabase:', err);
       }
     }
   };
@@ -1249,6 +1296,7 @@ export const ExpenseProvider = ({ children }) => {
     setTransactions(INITIAL_TRANSACTIONS);
     setBudgetByMonth({ [currentMonthStr]: INITIAL_BUDGETS });
     setCategories(DEFAULT_CATEGORIES);
+    setDeletedCategories([]);
     setTrips(INITIAL_TRIPS);
     setRecurringRules([]);
     setReceivables([]);
@@ -1266,6 +1314,7 @@ export const ExpenseProvider = ({ children }) => {
     localStorage.removeItem('paisapilot_transactions');
     localStorage.removeItem('paisapilot_budgets');
     localStorage.removeItem('paisapilot_categories');
+    localStorage.removeItem('paisapilot_deleted_categories');
     localStorage.removeItem('paisapilot_trips');
     localStorage.removeItem('paisapilot_starting_balances');
     setSelectedMonth(getCurrentMonthStr());
@@ -1565,6 +1614,7 @@ export const ExpenseProvider = ({ children }) => {
     restoreBackup,
     updateTransaction,
     addCategory,
+    deleteCategory,
     deleteTransaction,
     clearAllTransactions,
     setCategoryBudget,

@@ -12,7 +12,8 @@ import {
   CreditCard,
   Plus,
   Compass,
-  Pencil
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 
 export const EditTransactionModal = ({ isOpen, transaction, onClose }) => {
@@ -28,6 +29,7 @@ export const EditTransactionModal = ({ isOpen, transaction, onClose }) => {
   const [description, setDescription] = useState('');
   const [selectedTripId, setSelectedTripId] = useState('');
   const [isAddCategoryOpen, setIsAddCategoryOpen] = useState(false);
+  const [categoryModalTab, setCategoryModalTab] = useState('create');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -171,14 +173,31 @@ export const EditTransactionModal = ({ isOpen, transaction, onClose }) => {
                 <Tag className="w-3.5 h-3.5" />
                 <span>Category</span>
               </label>
-              <button
-                type="button"
-                onClick={() => setIsAddCategoryOpen(true)}
-                className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center space-x-1"
-              >
-                <Plus className="w-3 h-3" />
-                <span>New</span>
-              </button>
+              <div className="flex items-center space-x-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategoryModalTab('create');
+                    setIsAddCategoryOpen(true);
+                  }}
+                  className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center space-x-1"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>New</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategoryModalTab('manage');
+                    setIsAddCategoryOpen(true);
+                  }}
+                  className="text-xs font-bold text-rose-500 dark:text-rose-400 hover:underline flex items-center space-x-1"
+                  title="Delete or manage categories"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Delete</span>
+                </button>
+              </div>
             </div>
             <select
               value={categoryName}
@@ -312,13 +331,23 @@ export const EditTransactionModal = ({ isOpen, transaction, onClose }) => {
         </form>
       </div>
 
-      {/* Add Custom Category Sub-Modal */}
+      {/* Add / Manage Category Sub-Modal */}
       <AddCategoryModal
         isOpen={isAddCategoryOpen}
         onClose={() => setIsAddCategoryOpen(false)}
-        onCategoryAdded={(newCat) => {
+        defaultType={type}
+        initialTab={categoryModalTab}
+        onCategoryCreated={(newCat) => {
           setCategoryName(newCat.name);
           setIsAddCategoryOpen(false);
+        }}
+        onCategoryDeleted={(deletedCat) => {
+          if (categoryName === deletedCat.name) {
+            const remaining = categories.filter(
+              (c) => c.name !== deletedCat.name && c.type === type
+            );
+            setCategoryName(remaining[0]?.name || '');
+          }
         }}
       />
     </div>
