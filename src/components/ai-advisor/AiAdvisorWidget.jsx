@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useExpense } from '../../context/ExpenseContext';
-import { queryAiAdvisor } from '../../api/gemini';
+import { queryAiAdvisorWithMeta } from '../../api/gemini';
 import { 
   Sparkles, 
   X, 
@@ -15,6 +15,19 @@ import {
   Minimize2 
 } from 'lucide-react';
 
+const renderFormattedText = (text) => {
+  const parts = String(text || '').split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={idx} className="font-bold">{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return <em key={idx}>{part.slice(1, -1)}</em>;
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+};
+
 export const AiAdvisorWidget = ({ isOpen, onOpenChange }) => {
   const expenseContext = useExpense();
   const [messages, setMessages] = useState([
@@ -26,6 +39,7 @@ export const AiAdvisorWidget = ({ isOpen, onOpenChange }) => {
   ]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [providerStatus, setProviderStatus] = useState('ready'); // 'ready' | 'groq' | 'gemini' | 'offline'
   const messagesEndRef = useRef(null);
 
   const scrollToBottom = () => {
@@ -53,16 +67,18 @@ export const AiAdvisorWidget = ({ isOpen, onOpenChange }) => {
     setIsLoading(true);
 
     try {
-      const aiReply = await queryAiAdvisor(query, expenseContext);
+      const reply = await queryAiAdvisorWithMeta(query, expenseContext);
+      setProviderStatus(reply.provider || 'offline');
       setMessages((prev) => [
         ...prev,
         {
           id: Date.now() + 1,
           sender: 'ai',
-          text: aiReply,
+          text: reply.text,
         },
       ]);
     } catch (err) {
+      setProviderStatus('offline');
       setMessages((prev) => [
         ...prev,
         {
@@ -119,7 +135,13 @@ export const AiAdvisorWidget = ({ isOpen, onOpenChange }) => {
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                 </h4>
                 <p className="text-[11px] text-indigo-100/80">
-                  AI with offline fallback
+                  {providerStatus === 'groq'
+                    ? 'Connected · Live Groq AI'
+                    : providerStatus === 'gemini'
+                    ? 'Connected · Live Gemini AI'
+                    : providerStatus === 'offline'
+                    ? 'Offline advisor fallback'
+                    : 'AI with offline fallback'}
                 </p>
               </div>
             </div>
@@ -156,7 +178,7 @@ export const AiAdvisorWidget = ({ isOpen, onOpenChange }) => {
                       : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 rounded-bl-none border border-slate-200/80 dark:border-slate-700/80 shadow-sm'
                   }`}
                 >
-                  {msg.text}
+                  {renderFormattedText(msg.text)}
                 </div>
 
                 {msg.sender === 'user' && (

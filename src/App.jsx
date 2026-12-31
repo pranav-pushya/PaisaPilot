@@ -10,6 +10,7 @@ import { SmartBudgetAlert } from './components/dashboard/SmartBudgetAlert';
 import { RecurringBills } from './components/dashboard/RecurringBills';
 import { SurvivalMeter } from './components/dashboard/SurvivalMeter';
 import { ReceivablesLedger } from './components/dashboard/ReceivablesLedger';
+import { PendingMoneyBackPopup } from './components/dashboard/PendingMoneyBackPopup';
 import { CampusQuickLogs } from './components/dashboard/CampusQuickLogs';
 import { ImpulseVault } from './components/dashboard/ImpulseVault';
 import { SavingsJars } from './components/dashboard/SavingsJars';
@@ -62,7 +63,7 @@ function DashboardContent() {
   };
 
   return (
-    <div className="min-h-screen pt-14 sm:pt-20 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col selection:bg-indigo-500 selection:text-white w-full max-w-full overflow-x-hidden">
+    <div className="min-h-screen pt-14 sm:pt-20 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col selection:bg-indigo-500 selection:text-white w-full max-w-full overflow-x-clip">
       {/* Top Navigation */}
       <Navbar
         onOpenAddModal={() => {
@@ -77,6 +78,9 @@ function DashboardContent() {
         onLockApp={lockApp}
         onOpenAppLockSettings={openAppLockSettings}
       />
+
+      {/* Top Persistent Money-Back Reminder Popup */}
+      <PendingMoneyBackPopup />
 
       {/* Main Content Dashboard */}
       <div className="mx-auto flex w-full max-w-screen-2xl flex-1 gap-4 px-3 sm:px-6 lg:px-8">

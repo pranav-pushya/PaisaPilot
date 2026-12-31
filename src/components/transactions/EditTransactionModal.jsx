@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useExpense } from '../../context/ExpenseContext';
 import { PAYMENT_MODES, formatINR } from '../../utils/formatters';
+import { validateUdhaarSplits } from '../../utils/udhaar';
 import { CategoryIcon, PaymentModeIcon } from '../common/CategoryIcon';
 import { AddCategoryModal } from '../common/AddCategoryModal';
 import { 
@@ -14,10 +15,17 @@ import {
   Compass,
   Pencil,
   Trash2,
+  Users,
 } from 'lucide-react';
 
 export const EditTransactionModal = ({ isOpen, transaction, onClose }) => {
-  const { categories, updateTransaction, trips } = useExpense();
+  const {
+    categories,
+    updateTransaction,
+    trips,
+    receivables,
+    syncReceivablesForTransaction,
+  } = useExpense();
 
   const [amount, setAmount] = useState('');
   const [type, setType] = useState('expense');
@@ -31,9 +39,24 @@ export const EditTransactionModal = ({ isOpen, transaction, onClose }) => {
   const [isAddCategoryOpen, setIsAddCategoryOpen] = useState(false);
   const [categoryModalTab, setCategoryModalTab] = useState('create');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [splitWithFriends, setSplitWithFriends] = useState(false);
+  const [splitRows, setSplitRows] = useState([{ name: '', amount: '' }]);
+  const [splitError, setSplitError] = useState('');
+
+  const paidForTransaction = useMemo(() => {
+    if (!transaction?.id) return [];
+    return receivables.filter(
+      (item) => item.transaction_id === transaction.id && item.status === 'paid'
+    );
+  }, [receivables, transaction?.id]);
+
+  const paidTotal = useMemo(
+    () => paidForTransaction.reduce((sum, item) => sum + (Number(item.amount) || 0), 0),
+    [paidForTransaction]
+  );
 
   useEffect(() => {
-    if (transaction) {
+    if (isOpen && transaction) {
       setAmount(String(transaction.amount || ''));
       setType(transaction.type || 'expense');
       setCategoryName(transaction.category_name || 'Food & Dining');
@@ -43,21 +66,57 @@ export const EditTransactionModal = ({ isOpen, transaction, onClose }) => {
       setDate(transaction.date || '');
       setDescription(transaction.description || '');
       setSelectedTripId(transaction.trip_id || '');
+
+      const existingPending = receivables.filter(
+        (item) => item.transaction_id === transaction.id && item.status === 'pending'
+      );
+      if (existingPending.length > 0) {
+        setSplitWithFriends(true);
+        setSplitRows(
+          existingPending.map((item) => ({
+            id: item.id,
+            name: item.name,
+            amount: String(item.amount),
+          }))
+        );
+      } else {
+        setSplitWithFriends(false);
+        setSplitRows([{ name: '', amount: '' }]);
+      }
+      setSplitError('');
     }
-  }, [transaction]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, transaction?.id]);
 
   if (!isOpen || !transaction) return null;
+
+  const remainingMax = Math.max(0, (Number(amount) || 0) - paidTotal);
+  const splitResult = validateUdhaarSplits(splitRows, remainingMax);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!amount || Number(amount) <= 0) return;
     if (type === 'transfer' && fromMode === toMode) return;
 
+    if (type === 'expense' && splitWithFriends) {
+      if (!splitResult.valid) {
+        setSplitError(
+          paidTotal > 0 && splitResult.total > remainingMax
+            ? `Pending amounts plus already received (${formatINR(paidTotal)}) can't exceed the expense total.`
+            : splitResult.reason
+        );
+        return;
+      }
+    }
+    setSplitError('');
+
     setIsSubmitting(true);
     try {
       const matchedTrip = trips.find((t) => t.id === selectedTripId);
+      const nextDescription =
+        description.trim() || (type === 'transfer' ? 'Account transfer' : categoryName);
 
-      await updateTransaction(transaction.id, {
+      const savedId = await updateTransaction(transaction.id, {
         amount: parseFloat(amount),
         type,
         category_name: type === 'transfer' ? 'Transfer' : categoryName,
@@ -65,10 +124,34 @@ export const EditTransactionModal = ({ isOpen, transaction, onClose }) => {
         from_mode: type === 'transfer' ? fromMode : null,
         to_mode: type === 'transfer' ? toMode : null,
         date,
-        description: description.trim() || (type === 'transfer' ? 'Account transfer' : categoryName),
+        description: nextDescription,
         trip_id: type !== 'transfer' && matchedTrip ? matchedTrip.id : null,
         trip_name: type !== 'transfer' && matchedTrip ? matchedTrip.name : null,
       });
+
+      const hasExistingForTx = receivables.some((item) => item.transaction_id === transaction.id);
+      if (type === 'expense' && splitWithFriends) {
+        await syncReceivablesForTransaction({
+          transactionId: savedId || transaction.id,
+          previousTransactionId: transaction.id,
+          items: splitResult.entries.map((entry, idx) => {
+            const matchedRow = splitRows.filter(
+              (row) => String(row.name || '').trim() && Number(row.amount) > 0
+            )[idx];
+            return { ...entry, id: matchedRow?.id || null };
+          }),
+          transactionDate: date,
+          transactionDescription: nextDescription,
+        });
+      } else if (hasExistingForTx) {
+        await syncReceivablesForTransaction({
+          transactionId: savedId || transaction.id,
+          previousTransactionId: transaction.id,
+          items: [],
+          transactionDate: date,
+          transactionDescription: nextDescription,
+        });
+      }
 
       onClose();
     } catch (err) {
@@ -308,19 +391,120 @@ export const EditTransactionModal = ({ isOpen, transaction, onClose }) => {
             />
           </div>
 
+          {/* Paid for Someone / Money to Take Back */}
+          {type === 'expense' && (
+            <div className="rounded-2xl border border-amber-200/90 bg-amber-50/70 p-3 dark:border-amber-900/60 dark:bg-amber-950/20">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-amber-950 dark:text-amber-200">
+                <input
+                  type="checkbox"
+                  checked={splitWithFriends}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setSplitWithFriends(checked);
+                    setSplitError('');
+                    if (checked && splitRows.length === 1 && !splitRows[0].amount && remainingMax > 0) {
+                      setSplitRows([{ ...splitRows[0], amount: String(remainingMax) }]);
+                    }
+                  }}
+                  className="h-4 w-4 accent-amber-600"
+                />
+                <Users className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                <span>Paid for someone · remind me to take money back</span>
+              </label>
+              {paidForTransaction.length > 0 && (
+                <p className="mt-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                  Already received: {paidForTransaction.map((item) => `${item.name} (${formatINR(item.amount)})`).join(', ')}
+                </p>
+              )}
+              {splitWithFriends && (
+                <div className="mt-3 space-y-2">
+                  {splitRows.map((row, index) => (
+                    <div key={row.id || index} className="grid grid-cols-[1fr,105px,28px] gap-2 items-center">
+                      <input
+                        aria-label={`Person ${index + 1}`}
+                        value={row.name}
+                        onChange={(event) =>
+                          setSplitRows((prev) =>
+                            prev.map((item, i) => (i === index ? { ...item, name: event.target.value } : item))
+                          )
+                        }
+                        placeholder="Person's name (e.g. Rahul)"
+                        className="min-w-0 rounded-lg border border-amber-200 bg-white px-2.5 py-2 text-xs text-slate-900 dark:border-amber-800 dark:bg-slate-900 dark:text-white"
+                      />
+                      <input
+                        aria-label={`Amount to take back from person ${index + 1}`}
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        value={row.amount}
+                        onChange={(event) =>
+                          setSplitRows((prev) =>
+                            prev.map((item, i) => (i === index ? { ...item, amount: event.target.value } : item))
+                          )
+                        }
+                        placeholder="₹ to take"
+                        className="min-w-0 rounded-lg border border-amber-200 bg-white px-2 py-2 text-xs text-slate-900 dark:border-amber-800 dark:bg-slate-900 dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        aria-label="Remove person"
+                        onClick={() =>
+                          setSplitRows((prev) =>
+                            prev.length > 1 ? prev.filter((_, i) => i !== index) : [{ name: '', amount: '' }]
+                          )
+                        }
+                        className="rounded-lg p-1 text-amber-700 hover:bg-amber-100 dark:text-amber-300 dark:hover:bg-amber-900/50"
+                      >
+                        <X className="mx-auto h-4 w-4" />
+                      </button>
+                    </div>
+                  ))}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setSplitRows((prev) => [...prev, { name: '', amount: '' }])}
+                      className="text-xs font-bold text-amber-800 hover:underline dark:text-amber-300"
+                    >
+                      + Add another person
+                    </button>
+                    {remainingMax > 0 && splitRows.length === 1 && Number(splitRows[0].amount) !== remainingMax && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSplitRows([{ ...splitRows[0], amount: String(remainingMax) }])
+                        }
+                        className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                      >
+                        Use {paidTotal > 0 ? 'remaining' : 'full'} {formatINR(remainingMax)}
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                    Pending to take back: <strong>{formatINR(splitResult.total)}</strong> of this {formatINR(amount)} expense. A top reminder will stay visible until you mark it received.
+                  </p>
+                  {splitError && (
+                    <p role="alert" className="text-xs font-semibold text-rose-600">
+                      {splitError}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Action Buttons */}
           <div className="pt-2 flex items-center justify-end space-x-2">
             <button
               type="button"
               onClick={onClose}
-              disabled={isSubmitting || (type === 'transfer' && fromMode === toMode)}
+              disabled={isSubmitting}
               className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || (type === 'transfer' && fromMode === toMode)}
               className="flex items-center space-x-1.5 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-md shadow-indigo-600/25 active:scale-95 transition disabled:opacity-50"
             >
               <Check className="w-4 h-4" />

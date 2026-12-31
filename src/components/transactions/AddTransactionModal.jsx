@@ -72,6 +72,8 @@ export const AddTransactionModal = ({ isOpen, onClose, defaultTripId = null }) =
 
   if (!isOpen) return null;
 
+  const splitResult = validateUdhaarSplits(splitRows, amount);
+
   // Handle AI Auto-Fill
   const handleAiParse = async (e) => {
     e.preventDefault();
@@ -395,25 +397,6 @@ export const AddTransactionModal = ({ isOpen, onClose, defaultTripId = null }) =
                 </div>
               </div>
 
-              {type === 'expense' && (
-                <div className="rounded-2xl border border-violet-200 bg-violet-50/60 p-3 dark:border-violet-900/60 dark:bg-violet-950/20">
-                  <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-violet-900 dark:text-violet-200">
-                    <input type="checkbox" checked={splitWithFriends} onChange={(event) => { setSplitWithFriends(event.target.checked); setSplitError(''); }} className="h-4 w-4 accent-violet-600" />
-                    <Users className="h-4 w-4" /> Split with friends · track who owes you
-                  </label>
-                  {splitWithFriends && <div className="mt-3 space-y-2">
-                    {splitRows.map((row, index) => <div key={index} className="grid grid-cols-[1fr,110px,32px] gap-2">
-                      <input aria-label={`Friend ${index + 1}`} value={row.name} onChange={(event) => setSplitRows((prev) => prev.map((item, i) => i === index ? { ...item, name: event.target.value } : item))} placeholder="Friend’s name" className="min-w-0 rounded-lg border border-violet-200 bg-white px-2.5 py-2 text-xs dark:border-violet-800 dark:bg-slate-900" />
-                      <input aria-label={`Amount owed by friend ${index + 1}`} type="number" min="0.01" step="0.01" value={row.amount} onChange={(event) => setSplitRows((prev) => prev.map((item, i) => i === index ? { ...item, amount: event.target.value } : item))} placeholder="₹ owed" className="min-w-0 rounded-lg border border-violet-200 bg-white px-2 py-2 text-xs dark:border-violet-800 dark:bg-slate-900" />
-                      <button type="button" aria-label="Remove friend" onClick={() => setSplitRows((prev) => prev.filter((_, i) => i !== index))} className="rounded-lg text-violet-700 hover:bg-violet-100 dark:text-violet-300 dark:hover:bg-violet-900"><X className="mx-auto h-4 w-4" /></button>
-                    </div>)}
-                    <button type="button" onClick={() => setSplitRows((prev) => [...prev, { name: '', amount: '' }])} className="text-xs font-bold text-violet-700 hover:underline dark:text-violet-300">+ Add another friend</button>
-                    <p className="text-[11px] text-violet-700 dark:text-violet-300">Friends owe {formatINR(splitResult.total)} of this {formatINR(amount)} expense.</p>
-                    {splitError && <p role="alert" className="text-xs font-semibold text-rose-600">{splitError}</p>}
-                  </div>}
-                </div>
-              )}
-
               {/* Submit Button */}
               <div className="pt-2">
                 <button
@@ -674,6 +657,102 @@ export const AddTransactionModal = ({ isOpen, onClose, defaultTripId = null }) =
                   />
                 </div>
               </div>
+
+              {/* Paid for Someone / Money to Take Back */}
+              {type === 'expense' && (
+                <div className="rounded-2xl border border-amber-200/90 bg-amber-50/70 p-3 dark:border-amber-900/60 dark:bg-amber-950/20">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-amber-950 dark:text-amber-200">
+                    <input
+                      type="checkbox"
+                      checked={splitWithFriends}
+                      onChange={(event) => {
+                        const checked = event.target.checked;
+                        setSplitWithFriends(checked);
+                        setSplitError('');
+                        if (checked && splitRows.length === 1 && !splitRows[0].amount && Number(amount) > 0) {
+                          setSplitRows([{ name: splitRows[0].name, amount: String(amount) }]);
+                        }
+                      }}
+                      className="h-4 w-4 accent-amber-600"
+                    />
+                    <Users className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                    <span>Paid for someone · remind me to take money back</span>
+                  </label>
+                  {splitWithFriends && (
+                    <div className="mt-3 space-y-2">
+                      {splitRows.map((row, index) => (
+                        <div key={index} className="grid grid-cols-[1fr,105px,28px] gap-2 items-center">
+                          <input
+                            aria-label={`Person ${index + 1}`}
+                            value={row.name}
+                            onChange={(event) =>
+                              setSplitRows((prev) =>
+                                prev.map((item, i) => (i === index ? { ...item, name: event.target.value } : item))
+                              )
+                            }
+                            placeholder="Person's name (e.g. Rahul)"
+                            className="min-w-0 rounded-lg border border-amber-200 bg-white px-2.5 py-2 text-xs text-slate-900 dark:border-amber-800 dark:bg-slate-900 dark:text-white"
+                          />
+                          <input
+                            aria-label={`Amount to take back from person ${index + 1}`}
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            value={row.amount}
+                            onChange={(event) =>
+                              setSplitRows((prev) =>
+                                prev.map((item, i) => (i === index ? { ...item, amount: event.target.value } : item))
+                              )
+                            }
+                            placeholder="₹ to take"
+                            className="min-w-0 rounded-lg border border-amber-200 bg-white px-2 py-2 text-xs text-slate-900 dark:border-amber-800 dark:bg-slate-900 dark:text-white"
+                          />
+                          <button
+                            type="button"
+                            aria-label="Remove person"
+                            onClick={() =>
+                              setSplitRows((prev) =>
+                                prev.length > 1 ? prev.filter((_, i) => i !== index) : [{ name: '', amount: '' }]
+                              )
+                            }
+                            className="rounded-lg p-1 text-amber-700 hover:bg-amber-100 dark:text-amber-300 dark:hover:bg-amber-900/50"
+                          >
+                            <X className="mx-auto h-4 w-4" />
+                          </button>
+                        </div>
+                      ))}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setSplitRows((prev) => [...prev, { name: '', amount: '' }])}
+                          className="text-xs font-bold text-amber-800 hover:underline dark:text-amber-300"
+                        >
+                          + Add another person
+                        </button>
+                        {Number(amount) > 0 && splitRows.length === 1 && Number(splitRows[0].amount) !== Number(amount) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSplitRows([{ name: splitRows[0].name, amount: String(amount) }])
+                            }
+                            className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                          >
+                            Use full {formatINR(amount)}
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                        You’ll get back <strong>{formatINR(splitResult.total)}</strong> of this {formatINR(amount)} expense. A top reminder will stay visible until you mark it received.
+                      </p>
+                      {splitError && (
+                        <p role="alert" className="text-xs font-semibold text-rose-600">
+                          {splitError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Submit Button */}
               <div className="pt-2">

@@ -1,5 +1,5 @@
 // PaisaPilot Service Worker for PWA installation & offline caching
-const CACHE_NAME = 'paisapilot-v3';
+const CACHE_NAME = 'paisapilot-v4';
 const STATIC_ASSETS = [
   '/index.html',
   '/manifest.json',

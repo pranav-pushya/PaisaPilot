@@ -734,6 +734,48 @@ export const ExpenseProvider = ({ children }) => {
     await persistProfileFields({ receivables: next });
   };
 
+  const syncReceivablesForTransaction = async ({
+    transactionId,
+    previousTransactionId = null,
+    items = [],
+    transactionDate,
+    transactionDescription,
+  }) => {
+    const matchesTx = (item) =>
+      item.transaction_id === transactionId ||
+      (previousTransactionId && item.transaction_id === previousTransactionId);
+
+    const existingForTx = receivables.filter(matchesTx);
+    const existingPendingById = new Map(
+      existingForTx.filter((item) => item.status === 'pending').map((item) => [item.id, item])
+    );
+    const keptPaid = existingForTx
+      .filter((item) => item.status === 'paid')
+      .map((item) => ({ ...item, transaction_id: transactionId }));
+    const unrelated = receivables.filter((item) => !matchesTx(item));
+
+    const updatedPending = items
+      .filter((item) => item.name?.trim() && Number(item.amount) > 0)
+      .map((item) => {
+        const existing = item.id ? existingPendingById.get(item.id) : null;
+        return {
+          id: existing?.id || ensureUUID(),
+          transaction_id: transactionId,
+          name: item.name.trim(),
+          amount: Number(item.amount),
+          description: transactionDescription || existing?.description || 'Shared expense',
+          date: transactionDate || existing?.date || getTodayDateStr(),
+          status: 'pending',
+          created_at: existing?.created_at || new Date().toISOString(),
+        };
+      });
+
+    const next = [...updatedPending, ...keptPaid, ...unrelated];
+    setReceivables(next);
+    await persistProfileFields({ receivables: next });
+    return updatedPending;
+  };
+
   const saveUpiId = async (value) => {
     const next = String(value || '').trim();
     setUpiId(next);
@@ -1180,6 +1222,7 @@ export const ExpenseProvider = ({ children }) => {
     if (supabase && supabaseConnected && user?.id) {
       await syncPendingTransactions(user, [{ ...updated, id: validId, _pendingCloudSync: true, _pendingOwnerId: user.id }]);
     }
+    return validId;
   };
 
   // Delete Transaction (handles single transaction or paired cash swap)
@@ -1577,6 +1620,7 @@ export const ExpenseProvider = ({ children }) => {
     receivables,
     addReceivables,
     markReceivablePaid,
+    syncReceivablesForTransaction,
     upiId,
     saveUpiId,
     savingsJars,
